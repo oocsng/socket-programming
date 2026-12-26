@@ -15,23 +15,22 @@ members = {}
 lock = threading.Lock()
 
 
-def _create_send_socket():
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    return sock
-
-
-# Socket UDP dùng để gửi broadcast
-s_send = _create_send_socket()
-
-
-# Gửi packet HELLO
+# Gửi packet HELLO ra từng card mạng: nếu không bind, Windows chỉ gửi 255.255.255.255
+# qua một card (thường là VMware/WSL) thay vì Wi-Fi
 def send_hello():
     packet = f"HELLO|{ten}|{port}|{my_status}".encode()
     try:
-        s_send.sendto(packet, ("255.255.255.255", PORT))
+        ips = socket.gethostbyname_ex(socket.gethostname())[2]
     except OSError:
-        pass
+        ips = []
+    for ip in ips or [""]:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                sock.bind((ip, 0))
+                sock.sendto(packet, ("255.255.255.255", PORT))
+        except OSError:
+            pass
 
 
 # Thread 1: Gửi HELLO mỗi 3 giây
@@ -111,13 +110,11 @@ def listen_loop():
 
 # Khởi động hệ thống discovery
 def start(name, cong_tcp):
-    global ten, port, _running, s_send
+    global ten, port, _running
 
     ten = name
     port = str(cong_tcp)
     _running = True
-    if s_send is None or s_send.fileno() == -1:
-        s_send = _create_send_socket()
 
     threading.Thread(
         target=hello_loop,
@@ -130,14 +127,10 @@ def start(name, cong_tcp):
     ).start()
 
 
-# Dừng hệ thống discovery và giải phóng socket
+# Dừng hệ thống discovery
 def stop():
     global _running
     _running = False
-    try:
-        s_send.close()
-    except OSError:
-        pass
 
 
 # Thay đổi trạng thái
